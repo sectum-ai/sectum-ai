@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`huggingface_hub` moves to 2.x.** The lock goes from 1.33.0 to 2.8.0 (with
+  `hf_xet` 1.6.0 to 1.8.2) and the `tgi` extra's floor from `>=1.30.0` to
+  `>=2.8.0`. hub 2.x runs on `httpx2`, which the `tgi` contract test now drives.
+  Measured on 2.8.0 against a stub server, a bare client still sends the
+  operator's own Hugging Face token to the server; the `tgi` adapter still sends
+  none, on both the completion and the streamed request. `hf_xet` reports file
+  transfers from 1.7.0 on, by default; every opt-out `detection.mode: local`
+  accepts (`HF_HUB_DISABLE_TELEMETRY`, `DISABLE_TELEMETRY`, `DO_NOT_TRACK`, or the
+  Hub offline) turns that off too, so what local mode refuses is unchanged, and
+  its message and the docs now name that telemetry.
+
 ## [0.13.1] - 2026-12-24
 
 ### Changed
