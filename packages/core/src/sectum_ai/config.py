@@ -479,7 +479,7 @@ def _mem0_telemetry_on(memory: AdapterConfig | None) -> bool:
 
 
 def _hf_true(value: str | None) -> bool:
-    """huggingface_hub 1.30.0's own reading of a boolean env var (``constants._is_true``)."""
+    """huggingface_hub 2.8.0's own reading of a boolean env var (``constants._is_true``)."""
     return value is not None and value.upper() in ("1", "ON", "YES", "TRUE")
 
 
@@ -490,7 +490,8 @@ def _hf_telemetry_on() -> bool:
     model load's, or a tgi model's own - unless its telemetry is disabled or the
     Hub is offline (which also blocks a tgi model's requests). Read as it reads
     them, including the ``or`` that lets a set but blank ``HF_HUB_OFFLINE`` fall
-    through to ``TRANSFORMERS_OFFLINE``.
+    through to ``TRANSFORMERS_OFFLINE``. ``hf_xet``, its downloader, reports file
+    transfers too (1.7.0 on), and the same opt-outs turn that off.
     """
     environ = os.environ
     disabled = any(
@@ -531,7 +532,8 @@ def _hf_telemetry_refusal(stages: str) -> str:
     return (
         f"detection.mode 'local' refuses {stages} while Hugging Face telemetry is on: "
         "huggingface_hub fetches its agent-harness registry from huggingface.co (a "
-        "request carrying no tenant content) unless HF_HUB_DISABLE_TELEMETRY is set. "
+        "request carrying no tenant content), and its hf_xet downloader reports model "
+        "file transfers, unless HF_HUB_DISABLE_TELEMETRY is set. "
         "Set HF_HUB_DISABLE_TELEMETRY=1."
     )
 

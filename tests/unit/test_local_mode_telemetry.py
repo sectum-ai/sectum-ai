@@ -3,8 +3,9 @@
 Audited against the versions in uv.lock. Where Sectum builds the client it turns
 the telemetry off there (the full chromadb 1.1.1 posts a PostHog event per
 ``HttpClient``; weaviate-client 4.23.0 fetches its latest version from pypi.org on
-every connect). Where it cannot - huggingface_hub 1.30.0 fetches its agent-harness
-registry from huggingface.co while building any Hub request's headers, crewai
+every connect). Where it cannot - huggingface_hub 2.8.0 fetches its agent-harness
+registry from huggingface.co while building any Hub request's headers and its
+hf_xet 1.8.2 downloader reports file transfers, crewai
 1.15.1 exports usage spans to telemetry.crewai.com from import - local mode
 refuses the stage until the library's own env var turns it off, read as the
 library reads it, like the mem0 refusal before them.

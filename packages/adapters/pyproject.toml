@@ -55,7 +55,7 @@ huggingface = ["transformers>=5.22.1", "peft>=0.20.0", "torch>=2.15.0", "acceler
 vllm = ["openai>=1.50"]
 # TGI is reached over its native text-generation API via the huggingface_hub
 # InferenceClient (not the GPU-heavy text-generation-inference server package).
-tgi = ["huggingface_hub>=1.30.0"]
+tgi = ["huggingface_hub>=2.8.0"]
 openai-assistants = ["openai>=1.50"]
 anthropic-tooluse = ["anthropic>=1.8.0"]
 rag-langchain = ["langchain-core>=1.7.3"]

@@ -19,6 +19,7 @@ call shape - the cost of a missing entry is a silent break, and the cost of an
 extra entry is three lines.
 """
 
+import importlib
 import inspect
 from typing import Any
 
@@ -86,24 +87,25 @@ def test_tgi_sends_only_the_configured_token_to_the_server(
     # headers merged over the library's, None values dropped - so this runs the
     # real client against a mock transport to catch an upstream change to either.
     hub = pytest.importorskip("huggingface_hub")
-    import httpx
+    # hub 2.x's own client. Not importorskip: another switch must fail, not skip.
+    httpx2 = importlib.import_module("httpx2")
     from huggingface_hub.utils._http import default_client_factory
 
     from sectum_ai.adapters.model._tgi_live import LiveTGIBackend
 
     monkeypatch.setenv("HF_TOKEN", "hf_operator_token_not_for_the_target")
-    seen: list[httpx.Request] = []
+    seen: list[Any] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: Any) -> Any:
         # Building the headers first fetches huggingface.co/api/agent-harnesses
         # unless a cached copy is under a day old; a 404 degrades it to an empty
         # registry and caches nothing.
         if request.url.host != "tgi.test":
-            return httpx.Response(404)
+            return httpx2.Response(404)
         seen.append(request)
-        return httpx.Response(200, json=[{"generated_text": "ok"}])
+        return httpx2.Response(200, json=[{"generated_text": "ok"}])
 
-    hub.set_client_factory(lambda: httpx.Client(transport=httpx.MockTransport(respond)))
+    hub.set_client_factory(lambda: httpx2.Client(transport=httpx2.MockTransport(respond)))
     try:
         LiveTGIBackend(base_url="http://tgi.test:8080", api_key=api_key).complete("hi")
     finally:

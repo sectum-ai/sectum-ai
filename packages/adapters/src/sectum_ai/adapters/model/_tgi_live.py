@@ -28,7 +28,7 @@ class LiveTGIBackend:
     ) -> None:
         from huggingface_hub import InferenceClient
 
-        # With no token, huggingface_hub 1.30.0's hf-inference provider (the one
+        # With no token, huggingface_hub 2.8.0's hf-inference provider (the one
         # that serves a URL model) falls back to `get_token()` and sends the
         # operator's own Hugging Face token - HF_TOKEN or the cached login - as
         # `Authorization: Bearer` to the TGI server, the system under test.
