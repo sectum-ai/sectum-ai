@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`compose.yaml` publishes Weaviate's gRPC port on 8083, not 50052.** 50052 is in
+  the range Linux gives to outgoing connections, so the container sometimes failed
+  to start with `address already in use`, which failed a CI run on `main`. If you
+  run the repo's compose stack with `grpc_port: 50052`, change it to 8083.
+
 ## [0.13.2] - 2026-12-24
 
 ### Changed
