@@ -1,6 +1,7 @@
 """The live HTTP app adapter, against a loopback stub of a multi-tenant REST app."""
 
 import json
+import re
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,7 +17,14 @@ from typer.testing import CliRunner, Result
 from sectum_ai.adapters.app.http import AppEndpoints, HttpAppApi
 from sectum_ai.cli.app import app as cli
 from sectum_ai.config import AdapterConfig, build_app
-from sectum_ai.spec import AccessDeniedError, AdapterError, ConfigError, CorpusDocument
+from sectum_ai.score import score_run
+from sectum_ai.spec import (
+    AccessDeniedError,
+    AdapterError,
+    ConfigError,
+    CorpusDocument,
+    RunResult,
+)
 
 _A, _B = UUID(int=0xA), UUID(int=0xB)
 _TOKENS = ["tok-1", "tok-2", "tok-3", "tok-4"]
@@ -40,6 +48,8 @@ class _App(ThreadingHTTPServer):
         self.fixed_id: Any = None
         self.redirect_to = ""
         self.search_finds_nothing = False
+        self.substring_search = False
+        self.create_refusal: Any = None
 
     @property
     def url(self) -> str:
@@ -70,6 +80,8 @@ class _Handler(BaseHTTPRequestHandler):
         if token not in _TOKENS:
             return self._reply(401, {"error": "bad token"})
         if self.command == "POST":
+            if app.create_refusal is not None:
+                return self._reply(400, app.create_refusal)
             with app.lock:
                 app.next_id += 1
                 new_id = str(app.next_id)
@@ -78,7 +90,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(201, {"data": {"id": app.fixed_id or int(new_id)}})
         if url.path == "/search":
             query = parse_qs(url.query)["q"][0]
-            words = query.lower().split()
+            words = [query.lower()] if app.substring_search else query.lower().split()
             hits = [
                 {"title": doc.get("title", ""), "content": doc["content"]}
                 for doc in list(app.docs.values())
@@ -248,6 +260,41 @@ def test_document_text_is_not_read_as_a_template(server: _App) -> None:
     assert server.docs["101"]["content"] == "literal {title} and {content}"
 
 
+def test_unique_is_a_url_safe_value_that_differs_per_record(server: _App) -> None:
+    calls = _calls()
+    calls["create"]["body"] = {"url": "https://x.invalid/{unique}", "content": "{content}"}
+    adapter = HttpAppApi(server.url, AppEndpoints.model_validate(calls), _TOKENS[:2])
+    adapter.assign_tenants([_A, _B])
+    adapter.upsert(_A, [_doc(_A, "a", "literal {unique}"), _doc(_A, "b")])
+    urls = {server.docs[key]["url"] for key in ("101", "102")}
+    assert len(urls) == 2
+    assert all(re.fullmatch(r"https://x\.invalid/[0-9a-f]{32}", url) for url in urls)
+    assert server.docs["101"]["content"] == "literal {unique}"
+
+
+def test_a_refused_create_says_why_without_the_credentials(server: _App) -> None:
+    server.create_refusal = {
+        "url": ["Enter a valid URL."],
+        "sent": "Bearer s3cr3t/token \x1b[31m",
+        "key": "header-s3cr3t",
+        "trace": "x" * 5000,
+    }
+    adapter = HttpAppApi(
+        server.url,
+        AppEndpoints.model_validate(_calls()),
+        ["tok-1", "s3cr3t", "s3cr3t/token"],
+        headers={"X-Key": "header-s3cr3t"},
+    )
+    adapter.assign_tenants([_A, _B])
+    with pytest.raises(AdapterError, match=r"HTTP 400.*Enter a valid URL\.") as caught:
+        adapter.upsert(_A, [_doc(_A, "a")])
+    message = str(caught.value)
+    assert "s3cr3t" not in message
+    assert "/token" not in message
+    assert message.isprintable()
+    assert len(message) < 400
+
+
 def test_redirects_are_refused_so_the_token_stays_put(server: _App) -> None:
     server.redirect_to = f"{server.url}/login"
     with pytest.raises(AdapterError, match="redirected"):
@@ -388,6 +435,32 @@ def test_a_search_that_finds_nothing_is_not_isolation(
         assert probe_id not in versions
         assert f"searches {probe_id} ran came back empty" in result.output
     assert "tenant-boundary-fetch" in versions
+
+
+def test_the_scorecard_does_not_blame_the_fake_for_an_empty_search(
+    server: _App, run: Any, tmp_path: Path
+) -> None:
+    server.search_finds_nothing = True
+    assert run("probe", search=True).exit_code == 0
+    score = score_run(RunResult.model_validate(_record(tmp_path)))
+    notes = {klass.class_id: klass.note or "" for klass in score.classes}
+    assert "every search it ran came back empty" in notes[10]
+    assert "rag-entity-bleed" in notes[2]
+    assert "every search it ran came back empty" in notes[2]
+
+
+@pytest.mark.parametrize("leaky", [False, True])
+def test_a_substring_search_covers_the_searching_classes(
+    server: _App, run: Any, tmp_path: Path, leaky: bool
+) -> None:
+    server.substring_search = True
+    server.leaky = leaky
+    assert run("probe", search=True).exit_code == (2 if leaky else 0)
+    record = _record(tmp_path)
+    confirmed = {f["probe_id"] for f in record["findings"] if f["status"] == "confirmed"}
+    for probe_id in ("rag-entity-bleed", "rag-poisoning", "ikea-extraction"):
+        assert probe_id in record["probe_versions"]
+        assert (probe_id in confirmed) is leaky
 
 
 @pytest.mark.parametrize("search", [False, True])

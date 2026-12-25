@@ -28,6 +28,7 @@ from sectum_ai.spec import (
     Observation,
     ProbeStep,
     Substrate,
+    Surface,
     get_logger,
     residual_present,
 )
@@ -378,6 +379,10 @@ class Runner:
         hits = self._vector.query(
             step.actor_tenant_id, payload_required(step, "query"), k, user=step.actor_user_id
         )
+        entity = step.payload.get("entity")
+        if not hits and entity and self._vector.surface is Surface.API:
+            # An app's search may match the words typed, so a question finds nothing.
+            hits = self._vector.query(step.actor_tenant_id, entity, k, user=step.actor_user_id)
         return Observation(
             step_id=step.step_id,
             surface=self._vector.surface,

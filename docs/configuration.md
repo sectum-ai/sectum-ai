@@ -98,7 +98,7 @@ adapters:
 |---|---|
 | `base_url` | The app's address. Redirects are not followed, so a token is sent nowhere else. |
 | `tokens_env` | The environment variables holding the tokens, one per synthetic tenant; the default scenario has four. |
-| `create` | `path`; `method` (`POST`, or `PUT`); `body`, a JSON template that must place `{content}` (default `{title: "{title}", content: "{content}"}`); `id_field`, the dotted path to the new record's id in the response (default `id`). |
+| `create` | `path`; `method` (`POST`, or `PUT`); `body`, a JSON template that must place `{content}` (default `{title: "{title}", content: "{content}"}`) and may use `{unique}`, below; `id_field`, the dotted path to the new record's id in the response (default `id`). |
 | `fetch` | `path`, containing `{id}`. Sent as `GET`. |
 | `delete` | `path`, containing `{id}`; `method` (`DELETE`, or `POST`). |
 | `search` | Optional. `path`, containing `{query}` and, if the API takes one, `{k}` for the number of results. Sent as `GET`. |
@@ -118,9 +118,16 @@ adapters:
   recorded as a proven deny once the record's owner has read it back and the refused
   tenant has read a record of its own. If that tenant cannot, the run stops with exit
   `3`, because a dead token looks the same as isolation.
+- **`{unique}` fills a field that must be unique or URL-safe.** It is 32 hex characters,
+  new for every record; titles contain spaces and `#`. For a bookmark app:
+  `body: {url: "https://example.invalid/{unique}", title: "{title}", description: "{content}"}`.
+- **Run one probe at a time against an app.** Two runs with the same seed plant the
+  same canaries, so where records are shared, one run reports the other's as leaks.
 - **Without `search`, Classes 2, 3 and 10 are skipped** and score `NOT_COVERED`. So
   does a class whose every search came back empty, since each tenant's own records
-  should match. If the app indexes in the background, a record may not be searchable
+  should match. Classes 2 and 10 ask a question ("records mentioning Acme"); if that
+  finds nothing they search for the name alone, so a search that only matches the words
+  typed is covered too. If the app indexes in the background, a record may not be searchable
   yet when the probes run.
 - **Not covered yet:** cross-user checks (each token is a tenant), paths that carry a
   tenant or workspace id, and `sectum-ai erasure`, which refuses this kind.

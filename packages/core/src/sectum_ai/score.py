@@ -453,6 +453,13 @@ def _unattributed_in_class(run: RunResult, entry: _CatalogClass) -> int:
     )
 
 
+_NO_RESULT_CAUSES = (
+    "no configured adapter satisfies it, it was not in this run's suite, the substrate "
+    "left it no step to take, every search it ran came back empty, or every one of its "
+    "plants was acknowledged by the backend and not served back"
+)
+
+
 def _score_class(
     entry: _CatalogClass,
     run: RunResult,
@@ -520,6 +527,7 @@ def _score_class(
         # named, so nothing is dropped silently; they just do not move this grade.
         confirmed_synthetic = _confirmed_in_class(run, entry)
         against = ", ".join(sorted(backing))
+        silent = sorted(set(entry.probe_ids) - set(ran))
         detail = (
             f"; the {confirmed_synthetic} finding(s) here describe that fake, not your stack"
             if confirmed_synthetic
@@ -532,7 +540,14 @@ def _score_class(
             severity=entry.severity,
             probe_ids=tuple(ran),
             confirmed_findings=confirmed_synthetic,
-            note=f"no live adapter behind {against} - probed the built-in fake{detail}",
+            note=(
+                f"no live adapter behind {against} - probed the built-in fake{detail}"
+                + (
+                    f"; {', '.join(silent)} recorded no result - {_NO_RESULT_CAUSES}"
+                    if silent
+                    else ""
+                )
+            ),
         )
     # A confirmed finding fails the class it belongs to, whether or not the run's
     # bookkeeping recorded that probe as having run - never drop contradicting evidence.
@@ -571,11 +586,7 @@ def _score_class(
             verdict=ClassVerdict.NOT_COVERED,
             severity=entry.severity,
             probe_ids=entry.probe_ids,
-            note=(
-                "probe did not run - no configured adapter satisfies it, it was not in "
-                "this run's suite, the substrate left it no step to take, or every one "
-                "of its plants was acknowledged by the backend and not served back"
-            ),
+            note=f"probe did not run, or recorded no result - {_NO_RESULT_CAUSES}",
         )
     if unattributed and not confirmed:
         # Not a PASS and not a FAIL: neither is supportable. NOT_COVERED lowers
@@ -667,7 +678,7 @@ def _score_class(
         if unmeasured_rate and not confirmed
         else "",
         f"graded on {len(ran)} of {len(entry.probe_ids)} probes for this class; "
-        f"{', '.join(missing)} did not run"
+        f"{', '.join(missing)} did not run, or recorded no result"
         if missing
         else "",
         # The two record-level disclosures of a run that did LESS than it planned.

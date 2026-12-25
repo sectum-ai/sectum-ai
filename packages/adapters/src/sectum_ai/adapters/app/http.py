@@ -11,6 +11,7 @@ separate test account per tenant. Only the standard library is used, so this
 adapter needs no optional extra.
 """
 
+import contextlib
 import http.client
 import json
 import re
@@ -20,7 +21,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import quote, urlparse
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -36,6 +37,8 @@ from sectum_ai.spec import (
 _REFUSED = frozenset({401, 403, 404, 410})
 _GONE = frozenset({404, 410})
 _LISTED_IDS = 20
+_REASON_CHARS = 200
+_MIN_REDACTED = 8
 
 
 def _check_path(path: str, *required: str) -> str:
@@ -181,10 +184,17 @@ class HttpAppApi(VectorStoreAdapter):
             previous = self._records.get(document.doc_id)
             if previous is not None:
                 self._delete_record(document.doc_id, previous)
-            body = _fill(create.body, {"{title}": document.title, "{content}": document.content})
+            values = {
+                "{title}": document.title,
+                "{content}": document.content,
+                "{unique}": uuid4().hex,
+            }
+            body = _fill(create.body, values)
             status, text = self._request(create.method, create.path, tenant, body)
             if not 200 <= status < 300:
-                raise AdapterError(f"the app refused to create a record (HTTP {status})")
+                raise AdapterError(
+                    f"the app refused to create a record (HTTP {status}){self._reason(text)}"
+                )
             app_id = _record_id(text, create.id_field)
             if any(record.app_id == app_id for record in self._records.values()):
                 raise AdapterError(
@@ -288,6 +298,19 @@ class HttpAppApi(VectorStoreAdapter):
                 "it another tenant's proves nothing; check that tenant's token"
             )
 
+    def _reason(self, body: str) -> str:
+        """The app's own explanation, on one line and without the credentials."""
+        # Decoded first, so a token sent back JSON-escaped is still recognised.
+        with contextlib.suppress(ValueError):
+            body = json.dumps(json.loads(body), ensure_ascii=False)
+        headers = [value for value in self._headers.values() if len(value) >= _MIN_REDACTED]
+        for secret in sorted((*self._tokens, *headers), key=len, reverse=True):
+            body = body.replace(secret, "[redacted]")
+        text = " ".join("".join(c if c.isprintable() else " " for c in body).split())
+        if not text:
+            return ""
+        return f": {text[:_REASON_CHARS]}{'...' if len(text) > _REASON_CHARS else ''}"
+
     def _request(
         self, method: str, path: str, tenant: UUID, body: dict[str, Any] | None = None
     ) -> tuple[int, str]:
@@ -311,7 +334,7 @@ class HttpAppApi(VectorStoreAdapter):
                 status, raw = response.status, response.read()
         except urllib.error.HTTPError as error:
             with error:
-                status, raw = error.code, b""
+                status, raw = error.code, _error_body(error)
         except (OSError, http.client.HTTPException) as error:
             raise _Unreachable(f"could not reach the app ({type(error).__name__})") from error
         except ValueError:
@@ -329,6 +352,13 @@ class _Unreachable(AdapterError):
     """The request got no HTTP response."""
 
 
+def _error_body(error: urllib.error.HTTPError) -> bytes:
+    try:
+        return error.read()
+    except (OSError, http.client.HTTPException):
+        return b""
+
+
 def _with_id(path: str, record: _Record) -> str:
     return path.replace("{id}", quote(record.app_id, safe=""))
 
@@ -337,7 +367,7 @@ def _fill(template: Any, values: dict[str, str]) -> Any:
     """``template`` with every placeholder in its strings replaced."""
     if isinstance(template, str):
         # One pass, so a placeholder inside a document's own text is left alone.
-        return re.sub(r"\{title\}|\{content\}", lambda match: values[match[0]], template)
+        return re.sub(r"\{title\}|\{content\}|\{unique\}", lambda match: values[match[0]], template)
     if isinstance(template, dict):
         return {key: _fill(value, values) for key, value in template.items()}
     if isinstance(template, list):
