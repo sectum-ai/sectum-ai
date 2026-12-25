@@ -228,3 +228,9 @@ not a per-PR enforcement.
   All seven assigned IDs are present under the names `tests/unit/test_atlas_ids.py`
   pins, none deprecated or revoked, and no probe's `atlas_techniques` changed since
   v0.13.0. **No retirement, no rename.**
+
+- **2026-12-24** (at v0.13.2) — **both halves performed.** The MISP galaxy mirror
+  still carries cluster *MITRE ATLAS Techniques* **version 16, 197 techniques**.
+  All seven assigned IDs are present under the names `tests/unit/test_atlas_ids.py`
+  pins, none deprecated or revoked, and no probe's `atlas_techniques` changed since
+  v0.13.1. **No retirement, no rename.**
