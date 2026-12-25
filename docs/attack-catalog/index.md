@@ -33,7 +33,7 @@ it.
 The "vector DB" surface above is the *slot* those probes drive, and an application's
 own resource API can fill it (the `app` adapter family, [configuration](../configuration.md)).
 Against it, Classes 1, 2, 3, and 10 run unmodified with their findings recorded under the
-`api` surface; Class 6 is skipped and scores `NOT_COVERED`, because it describes a
+`api` surface (a live app with no `search` endpoint configured runs Class 1 only); Class 6 is skipped and scores `NOT_COVERED`, because it describes a
 vector-space effect and an application's search is not an embedding space. (Class 13
 is unaffected: it is in no CLI suite under any configuration, and runs from the SDK.)
 

@@ -597,11 +597,11 @@ def _score_class(
                 "the letter is capped at this class's band"
             ),
         )
-    # A PASS the probe could not actually establish. `AccessOutcome.DENIED` is
-    # produced by NO code path - the runner can only emit RETURNED or EMPTY - so a
-    # Class 1 PASS can only ever mean "no canary came back", never "the deny was
-    # enforced", and the class page says the probe does not treat 200-empty as a
-    # clean pass. The scorecard did, with note=None and full critical-band weight.
+    # A PASS the probe could not actually establish. Unless the adapter reports a
+    # refusal (`AccessOutcome.DENIED`, the live `app` adapter only), a Class 1 PASS
+    # means "no canary came back", never "the deny was enforced", and the class page
+    # says the probe does not treat 200-empty as a clean pass. The scorecard did, with
+    # note=None and full critical-band weight.
     # An unverified finding must not FLIP the class (that is the false-positive
     # control the whole detector rests on), so it says so on the line instead.
     unverified = sum(

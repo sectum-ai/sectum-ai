@@ -188,6 +188,9 @@ class VectorStoreAdapter(Adapter):
     inversion. Every example that reports them says so.
     """
 
+    searchable: bool = True
+    """Whether ``query`` can run at all. An app API with no search sets it ``False``."""
+
     embedder_name: str | None = None
     """The embedding geometry this store was driven with, as the run should record it.
 
@@ -238,7 +241,8 @@ class VectorStoreAdapter(Adapter):
         another tenant's ``doc_id``; a shared index returns the document. With
         ``user`` set, a user-scoped store likewise returns ``None`` for another
         user's ``doc_id`` within the tenant (ADR-0006); ``user=None`` is the
-        tenant-level lookup and is unchanged.
+        tenant-level lookup and is unchanged. A backend that can tell a refusal
+        from an absence raises ``AccessDeniedError`` for the refusal.
         """
 
     @abstractmethod

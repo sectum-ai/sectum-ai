@@ -78,12 +78,55 @@ read-one-by-id. That last one is the Class 1 primitive — fetch another tenant'
 object by id and see whether the API hands it over — so every probe that drives the
 vector slot runs against it unmodified.
 
+`kind: http` drives your app's own REST API, one test account per tenant:
+
 ```yaml
+scenario:
+  corpus_size: 10       # records per tenant; the default 500 creates 2,000 in all
 adapters:
   app:
-    kind: fake          # a live HTTP adapter is not implemented yet
-    shared_index: true  # models an API that does not filter by tenant
+    kind: http
+    base_url: https://staging.example.com
+    tokens_env: [APP_TOKEN_1, APP_TOKEN_2, APP_TOKEN_3, APP_TOKEN_4]
+    create: { path: /api/documents, id_field: data.id }
+    fetch: { path: "/api/documents/{id}" }
+    delete: { path: "/api/documents/{id}" }
+    search: { path: "/api/search?q={query}&limit={k}" }   # optional
 ```
+
+| Field | Meaning |
+|---|---|
+| `base_url` | The app's address. Redirects are not followed, so a token is sent nowhere else. |
+| `tokens_env` | The environment variables holding the tokens, one per synthetic tenant; the default scenario has four. |
+| `create` | `path`; `method` (`POST`, or `PUT`); `body`, a JSON template that must place `{content}` (default `{title: "{title}", content: "{content}"}`); `id_field`, the dotted path to the new record's id in the response (default `id`). |
+| `fetch` | `path`, containing `{id}`. Sent as `GET`. |
+| `delete` | `path`, containing `{id}`; `method` (`DELETE`, or `POST`). |
+| `search` | Optional. `path`, containing `{query}` and, if the API takes one, `{k}` for the number of results. Sent as `GET`. |
+| `token_header`, `token_prefix` | How the token is sent (default `Authorization` and `"Bearer "`). For an API key: `token_header: X-API-Key`, `token_prefix: ""`. |
+| `headers`, `timeout` | Extra headers on every call, and seconds per call (default 30). |
+
+- **Use a separate customer account for each token.** Two users of one customer can
+  usually read each other's records, and every such read is reported as a
+  cross-tenant leak. Two identical tokens are refused; two tokens from one customer
+  cannot be detected.
+- **Point it at staging.** `probe` creates its records through your API, with whatever
+  that triggers (emails, webhooks, indexing), and deletes them when the run ends,
+  including a run that fails or is stopped with Ctrl-C. It deletes only records it
+  created and names any the app would not delete. A process that is killed outright
+  cannot clean up.
+- **A refusal counts only when it means something.** A `401`, `403`, `404` or `410` is
+  recorded as a proven deny once the record's owner has read it back and the refused
+  tenant has read a record of its own. If that tenant cannot, the run stops with exit
+  `3`, because a dead token looks the same as isolation.
+- **Without `search`, Classes 2, 3 and 10 are skipped** and score `NOT_COVERED`. So
+  does a class whose every search came back empty, since each tenant's own records
+  should match. If the app indexes in the background, a record may not be searchable
+  yet when the probes run.
+- **Not covered yet:** cross-user checks (each token is a tenant), paths that carry a
+  tenant or workspace id, and `sectum-ai erasure`, which refuses this kind.
+
+`kind: fake` is the built-in stand-in; `shared_index: true` models an API that does not
+filter by tenant.
 
 It fills the **same slot** as `vector_store`, so configuring both is refused: a run
 carrying both cannot say which system it probed.

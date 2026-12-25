@@ -19,6 +19,14 @@ class AdapterError(SectumError):
     """An adapter is missing, misconfigured, or failed at runtime."""
 
 
+class AccessDeniedError(AdapterError):
+    """A backend explicitly refused a principal another principal's object.
+
+    Raised from an adapter's ``fetch`` only when the refusal is known to be an
+    authorization decision; the runner records it as ``AccessOutcome.DENIED``.
+    """
+
+
 class ErasureUnsupported(AdapterError):
     """A backend exposes no programmatic per-tenant erasure API.
 

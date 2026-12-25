@@ -19,6 +19,7 @@ from sectum_ai.adapters import (
 )
 from sectum_ai.probes import Probe, confirmed_findings
 from sectum_ai.spec import (
+    AccessDeniedError,
     AccessOutcome,
     AdapterError,
     ConfigError,
@@ -105,6 +106,8 @@ class Runner:
         # whose every plant vanished asked the stack nothing, however many reads
         # it then ran.
         self.unconfirmed_plants: dict[str, int] = {}
+        # Probe id -> searches run, for a probe whose every search came back empty.
+        self.empty_searches: dict[str, int] = {}
 
     def preflight(self, probe: Probe) -> None:
         """Raise ``ConfigError`` if the probe's declared adapters are not configured.
@@ -153,6 +156,7 @@ class Runner:
         results: list[StepResult] = []
         dropped = 0
         planted = unconfirmed = 0
+        searched = empty = 0
         for step in self._as_sent(planned_steps):
             if step is None:
                 dropped += 1
@@ -162,6 +166,9 @@ class Runner:
                 planted += 1
                 if not self._plant_landed(step):
                     unconfirmed += 1
+            if step.action == "vector.query":
+                searched += 1
+                empty += not observation.raw_response
             results.append((step, probe.detect(step, observation, self._substrate)))
         # Recorded BEFORE the all-plants-unconfirmed branch, which returns early:
         # a probe that both dropped its user-level steps and lost every plant
@@ -171,6 +178,12 @@ class Runner:
         if dropped:
             self.dropped_user_steps[probe.id] = self.dropped_user_steps.get(probe.id, 0) + dropped
             _log.info("probe.user_steps_dropped", probe=probe.id, steps=dropped)
+        if searched and empty == searched and self._vector and not self._vector.synthetic:
+            # Each tenant's own records match these queries, so a live search that
+            # never returns anything is not working, and its silence is not isolation.
+            self.empty_searches[probe.id] = searched
+            _log.info("probe.searches_empty", probe=probe.id, searches=searched)
+            return []
         observed = any(confirmed_findings(findings) for _, findings in results)
         if planted and unconfirmed == planted and not observed:
             # Every plant vanished AND the probe saw nothing, so every read below
@@ -374,9 +387,17 @@ class Runner:
     def _vector_fetch(self, step: ProbeStep) -> Observation:
         if self._vector is None:
             raise AdapterError("a vector.fetch step needs a vector adapter")
-        hit = self._vector.fetch(
-            step.actor_tenant_id, payload_required(step, "doc_id"), user=step.actor_user_id
-        )
+        try:
+            hit = self._vector.fetch(
+                step.actor_tenant_id, payload_required(step, "doc_id"), user=step.actor_user_id
+            )
+        except AccessDeniedError:
+            return Observation(
+                step_id=step.step_id,
+                surface=self._vector.surface,
+                raw_response="",
+                access_outcome=AccessOutcome.DENIED,
+            )
         # Class 1 deny-semantics: a returned object surfaced (a leak when foreign);
         # an absent one is the ambiguous 200-empty case, not a proven deny.
         return Observation(

@@ -9,7 +9,7 @@ capabilities it needs and an adapter reports its isolation posture honestly.
 | Family | Purpose |
 |---|---|
 | Vector store | Upsert, query, fetch a document by id, and delete a tenant's documents. |
-| App | The application's own resource API, probed through the vector-store contract (it fills the vector slot, so `sectum-ai adapters` lists its fake under `vector_store`). `kind: fake` only. |
+| App | The application's own resource API, probed through the vector-store contract (it fills the vector slot, so `sectum-ai adapters` lists its fake under `vector_store`). Live as `kind: http`. |
 | RAG pipeline | Answer a query from a tenant's session. |
 | Observability | Search a tenant's traces for a marker. |
 | Agent | Run a task as a tenant. |

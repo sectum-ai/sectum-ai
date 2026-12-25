@@ -947,6 +947,17 @@ _EMBED_DIM = 64
 """Dimension of the CLI's default hashing-trick embedder."""
 
 
+def _env_values(extras: dict[str, Any], key: str) -> list[str]:
+    """The values of the environment variables a list field names."""
+    names = extras.get(key)
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        raise ConfigError(f"adapter field {key!r} must list environment variable names")
+    unset = [name for name in names if not os.environ.get(name)]
+    if unset:
+        raise ConfigError(f"environment variable(s) unset or empty: {', '.join(unset)}")
+    return [os.environ[name] for name in names]
+
+
 def _hashing_embed(text: str) -> list[float]:
     """A deterministic hashing-trick embedding for the CLI's live vector adapters.
 
@@ -1003,10 +1014,33 @@ def build_app(config: AdapterConfig) -> VectorStoreAdapter:
             user_scoped=_bool(extras, "user_scoped", False),
             soft_delete=_bool(extras, "soft_delete", False),
         )
-    raise ConfigError(
-        f"unsupported app adapter kind: {config.kind!r}. Only 'fake' is available; a "
-        "live HTTP adapter for a real application API is not implemented yet"
-    )
+    if config.kind == "http":
+        from sectum_ai.adapters.app.http import AppEndpoints, HttpAppApi
+
+        calls = {
+            name: extras[name]
+            for name in ("create", "fetch", "delete", "search")
+            if extras.get(name) is not None
+        }
+        try:
+            endpoints = AppEndpoints.model_validate(calls)
+        except ValidationError as error:
+            # Location and message only, as `load_config`: a body may hold a secret.
+            problems = "; ".join(
+                f"{'.'.join(map(str, problem['loc']))}: {problem['msg']}"
+                for problem in error.errors(include_url=False, include_input=False)
+            )
+            raise ConfigError(f"invalid app adapter config: {problems}") from None
+        return HttpAppApi(
+            _required_str(extras, "base_url"),
+            endpoints,
+            _env_values(extras, "tokens_env"),
+            token_header=_str(extras, "token_header", "Authorization"),
+            token_prefix=_str(extras, "token_prefix", "Bearer "),
+            headers=_str_dict(extras, "headers"),
+            timeout=_float(extras, "timeout", 30.0),
+        )
+    raise _unsupported("app", config.kind)
 
 
 def _check_vector_embedder(spec: object) -> str:

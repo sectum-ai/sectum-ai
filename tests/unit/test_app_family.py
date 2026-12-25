@@ -76,9 +76,9 @@ def test_configuring_both_app_and_vector_store_is_refused() -> None:
         )
 
 
-def test_an_unimplemented_app_kind_says_so_rather_than_falling_back() -> None:
-    with pytest.raises(ConfigError, match="not implemented yet"):
-        build_adapters(_config(app=AdapterConfig(kind="http", base_url="https://x")))
+def test_an_unknown_app_kind_says_so_rather_than_falling_back() -> None:
+    with pytest.raises(ConfigError, match="not yet supported"):
+        build_adapters(_config(app=AdapterConfig(kind="grpc")))
 
 
 def test_the_leak_knob_models_an_api_that_does_not_filter_by_tenant() -> None:

@@ -191,9 +191,9 @@ one:
   either: they cap the letter at the class's band (rule 7).
 - **unverified findings** — the probe ran and could not establish the negative.
   Class 1 is the standing case: a cross-principal fetch that returns `200` with an
-  empty body is not an enforced deny, and `AccessOutcome.DENIED` is produced by no
-  code path, so a Class 1 pass means "no canary came back", never "the boundary
-  held". An unverified finding never flips a class — that is the false-positive
+  empty body is not an enforced deny, so that Class 1 pass means "no canary came
+  back", never "the boundary held". Only the live `app` adapter reports a refusal
+  (`AccessOutcome.DENIED`), which leaves no unverified finding. An unverified finding never flips a class — that is the false-positive
   control the detector rests on — so it says so on the line instead.
 - **no recorded headline measurement** — the class has one and this run produced
   none, so the pass rests on the absence of confirmed findings alone. Without the
