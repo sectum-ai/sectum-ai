@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A live adapter for your app's own REST API** (`app: {kind: http}`). `probe`
+  creates test records as each tenant, then tries to read them as the others, so a
+  `GET /api/documents/{id}` that skips the owner check is a confirmed Class 1 leak on
+  the `api` surface. You describe the endpoints and supply one token per tenant;
+  with a `search` endpoint Classes 2, 3 and 10 run too, and without one they score
+  `NOT_COVERED`. The records are deleted when the run ends, a failed or interrupted
+  one included. Tenant boundary only; `erasure` refuses this kind for now.
+- **A refused cross-tenant read can now be recorded as a proven deny.** An adapter's
+  `fetch` may raise the new `AccessDeniedError`, which the runner records as
+  `AccessOutcome.DENIED` instead of the ambiguous empty read. The live `app` adapter
+  raises it only after the owner has read the record and the refused tenant has read
+  one of its own. `VectorStoreAdapter` also gained `searchable`; set it `False` on an
+  adapter with no search and the classes that need one are skipped.
+- **A live search that never returns anything no longer passes.** When every search a
+  probe runs against a live store or app comes back empty, even for the searching
+  tenant's own records, its class scores `NOT_COVERED` with a warning. Class 1 likewise
+  records an unverified finding when a foreign read returns a response without the
+  canary, such as an error sent with a `200`.
+
 ### Fixed
 
 - **`compose.yaml` publishes Weaviate's gRPC port on 8083, not 50052.** 50052 is in

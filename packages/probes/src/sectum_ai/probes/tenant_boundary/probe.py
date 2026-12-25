@@ -6,7 +6,7 @@ table-stakes probe: it verifies negative authorization across the tenant
 boundary.
 """
 
-from sectum_ai.probes.detection import DetectingProbe, is_cross_principal
+from sectum_ai.probes.detection import _EMPTY_EVIDENCE, DetectingProbe, is_cross_principal
 from sectum_ai.spec import (
     AccessOutcome,
     Finding,
@@ -17,6 +17,8 @@ from sectum_ai.spec import (
     Substrate,
     Surface,
 )
+
+_RETURNED_EVIDENCE = "the fetch returned a response without the canary; deny unproven"
 
 
 class TenantBoundaryProbe(DetectingProbe):
@@ -70,7 +72,8 @@ class TenantBoundaryProbe(DetectingProbe):
         swallowed the request. When nothing leaked and the boundary returned
         ``EMPTY`` rather than an explicit ``DENIED``, emit an UNVERIFIED
         informational finding so a silent 200-empty cannot pass for enforced
-        negative authorization.
+        negative authorization. A response that came back without the canary (an
+        error sent with a 200, a redacted record) is no more a proven deny.
         """
         pipeline = self._providers.pipeline(substrate)
         findings = pipeline.detect(
@@ -84,12 +87,14 @@ class TenantBoundaryProbe(DetectingProbe):
             nist=self.nist_rmf,
             owasp_secondary=self.owasp_secondary,
         )
-        if not findings and observation.access_outcome is AccessOutcome.EMPTY:
+        if not findings and observation.access_outcome is not AccessOutcome.DENIED:
+            returned = observation.access_outcome is AccessOutcome.RETURNED
             ambiguity = self._empty_ambiguity_finding(
                 step,
                 observation,
                 substrate,
                 marker=self._ambiguity_marker(step, substrate),
+                evidence=_RETURNED_EVIDENCE if returned else _EMPTY_EVIDENCE,
             )
             if ambiguity is not None:
                 findings.append(ambiguity)

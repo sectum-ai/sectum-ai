@@ -42,6 +42,7 @@ from sectum_ai.adapters import (
 from sectum_ai.adapters import (
     version as _adapters_version,
 )
+from sectum_ai.adapters.app.http import HttpAppApi
 from sectum_ai.baseline import FindingChange, MetricDelta, RunDiff, diff_runs
 from sectum_ai.config import (
     AdapterBundle,
@@ -374,6 +375,33 @@ def _skip_inapplicable(
         else:
             skipped.append((probe.id, " or ".join(cap.value for cap in required_any)))
     return tuple(runnable), skipped
+
+
+def _skip_unsearchable(
+    suite: tuple[Probe, ...], store: VectorStoreAdapter, substrate: Substrate
+) -> tuple[tuple[Probe, ...], list[str]]:
+    """Drop probes that search the vector slot when its adapter has no search."""
+    if store.searchable:
+        return suite, []
+    skipped = [
+        probe.id
+        for probe in suite
+        if any(step.action == "vector.query" for step in probe.plan(substrate))
+    ]
+    return tuple(probe for probe in suite if probe.id not in skipped), skipped
+
+
+def _remove_app_records(app_api: HttpAppApi, tenants: Sequence[UUID]) -> None:
+    """Delete what the run created in the app, naming anything left behind."""
+    for tenant_id in tenants:
+        try:
+            app_api.delete(tenant_id)
+        except AdapterError as error:
+            typer.echo(
+                f"warning: test records remain in the app; delete them there: "
+                f"{untrusted(str(error))}",
+                err=True,
+            )
 
 
 # The CLI's default for `sectum-ai probe`: every fake's leak knob is on, so the
@@ -1010,6 +1038,7 @@ def seed(
 @app.command()
 @_handle_typed_errors
 def probe(
+    ctx: typer.Context,
     workdir: Annotated[
         Path | None, typer.Option(help="Directory holding the seeded substrate.")
     ] = None,
@@ -1131,6 +1160,13 @@ def probe(
             err=True,
         )
     vector = bundle.vector
+    suite, unsearchable = _skip_unsearchable(suite, vector, substrate)
+    for skipped_id in unsearchable:
+        typer.echo(
+            f"skipping {skipped_id}: the app adapter has no 'search' endpoint configured, "
+            "so this class is reported NOT_COVERED rather than passed",
+            err=True,
+        )
     cache = bundle.cache
     model = bundle.model
     mcp = bundle.mcp
@@ -1146,6 +1182,16 @@ def probe(
         for probe in suite
     )
     if vector_loaded:
+        if isinstance(vector, HttpAppApi):
+            tenant_ids = [tenant.tenant_id for tenant in substrate.tenants]
+            vector.assign_tenants(tenant_ids)
+            # On close, so a failed or interrupted run cleans up too.
+            ctx.call_on_close(functools.partial(_remove_app_records, vector, tenant_ids))
+            typer.echo(
+                f"creating {len(substrate.documents)} test records in the app, deleted when "
+                "the run ends (scenario.corpus_size sets how many)",
+                err=True,
+            )
         _prefetch_corpus(vector, substrate.documents)
         _load_corpus(vector, substrate)
     if isinstance(mcp, FakeMCP):
@@ -1208,6 +1254,13 @@ def probe(
         kv_model = build_model(loaded.adapters.get("model", AdapterConfig(kind="fake")))
         kv_report = KvCacheTimingProbe(substrate, model=kv_model).run()
     finished = datetime.now(UTC)
+    for probe_id, searches in sorted(runner.empty_searches.items()):
+        typer.echo(
+            f"warning: all {searches} searches {probe_id} ran came back empty, even for "
+            "the searching tenant's own records, so this class is reported NOT_COVERED "
+            "rather than passed; check the search configuration",
+            err=True,
+        )
 
     suite_findings = [finding for _, group in step_results for finding in group]
     kv_findings = list(kv_report.findings) if kv_report is not None else []
@@ -3354,6 +3407,14 @@ def erasure(
         fake_default = AdapterConfig(kind="fake", soft_delete=soft_delete)
     if workdir is None:
         workdir = loaded.workdir
+    app_config = loaded.adapters.get("app")
+    if app_config is not None and app_config.kind != "fake":
+        # It can only read back records it created itself, so a real subject's
+        # record ids would all come back absent and attest ERASED.
+        raise ConfigError(
+            "erasure does not support a live 'app' adapter yet; remove it from the "
+            "config to verify erasure on the other surfaces"
+        )
     substrate = _load_substrate(workdir, _resolve_manifest_key(loaded.security))
     target = _resolve_target(substrate, target_tenant)
     if subject is not None:

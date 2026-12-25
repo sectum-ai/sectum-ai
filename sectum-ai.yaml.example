@@ -54,10 +54,17 @@ adapters:
 
   # app: the application's own resource API, probed through the vector-store
   # contract (it fills the same slot, so configure `app` OR `vector_store`, not
-  # both). `kind: fake` is the only kind today; a live HTTP adapter is not
-  # implemented and the resolver says so rather than falling back.
+  # both). `probe` creates test records through the API and deletes them when it
+  # ends: point it at staging, and set scenario.corpus_size to about 10.
   # app:
-  #   kind: fake
+  #   kind: http               # or fake
+  #   base_url: https://staging.example.com
+  #   # One token per synthetic tenant, each from a separate customer account.
+  #   tokens_env: [APP_TOKEN_1, APP_TOKEN_2, APP_TOKEN_3, APP_TOKEN_4]
+  #   create: { path: /api/documents, id_field: id }
+  #   fetch: { path: "/api/documents/{id}" }
+  #   delete: { path: "/api/documents/{id}" }
+  #   search: { path: "/api/search?q={query}" }   # optional; Classes 2, 3 and 10
 
   vector_store:
     # kind: fake               # in-memory, deterministic (the default)

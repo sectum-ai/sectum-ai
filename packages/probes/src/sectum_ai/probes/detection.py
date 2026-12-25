@@ -321,9 +321,9 @@ class DetectingProbe:
         """The UNVERIFIED 200-empty finding for a cross-principal by-id read.
 
         Class 1's rule, and it belongs to every by-id read, not to one of them.
-        ``AccessOutcome.DENIED`` is produced by no code path - the runner can only
-        emit RETURNED or EMPTY - so "nothing came back" never means "the deny was
-        enforced". The vector fetch said so and its two structural siblings, a
+        Only an adapter that raises ``AccessDeniedError`` proves a deny
+        (``AccessOutcome.DENIED``); for the rest, "nothing came back" never means
+        "the deny was enforced". The vector fetch said so and its two structural siblings, a
         foreign ``cache.get`` and a foreign ``mcp.invoke`` of another principal's
         resource key, did not: Classes 4 and 7 carried Class 1's evidence with
         none of its caveat, passing with an empty note.

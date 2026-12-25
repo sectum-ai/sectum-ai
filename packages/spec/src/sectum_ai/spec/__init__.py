@@ -17,6 +17,7 @@ from sectum_ai.spec.enums import (
     SurfaceProvenance,
 )
 from sectum_ai.spec.errors import (
+    AccessDeniedError,
     AdapterError,
     ConfigError,
     DetectionError,
@@ -70,6 +71,7 @@ __all__ = [
     "ERASURE_WORKFLOW_IDS",
     "HASHING_EMBEDDER_NAME",
     "SCHEMA_VERSION",
+    "AccessDeniedError",
     "AccessOutcome",
     "AdapterError",
     "ClassScore",
