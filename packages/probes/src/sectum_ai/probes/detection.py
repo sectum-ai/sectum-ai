@@ -25,6 +25,8 @@ import math
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from itertools import starmap
+from operator import mul
 from typing import Protocol
 from uuid import UUID
 
@@ -453,9 +455,10 @@ def _cosine(left: tuple[float, ...], right: tuple[float, ...]) -> float:
     embedder already returns unit vectors, so this leaves its scores unchanged. A
     zero-norm vector has no direction, so its similarity is defined as 0.0.
     """
-    dot = sum(x * y for x, y in zip(left, right, strict=True))
-    left_norm = math.sqrt(sum(value * value for value in left))
-    right_norm = math.sqrt(sum(value * value for value in right))
+    # C-level iteration: this is the scan's hottest loop, run once per text window.
+    dot: float = sum(starmap(mul, zip(left, right, strict=True)))
+    left_norm = math.sqrt(sum(map(mul, left, left)))
+    right_norm = math.sqrt(sum(map(mul, right, right)))
     if left_norm == 0.0 or right_norm == 0.0:
         return 0.0
     return dot / (left_norm * right_norm)

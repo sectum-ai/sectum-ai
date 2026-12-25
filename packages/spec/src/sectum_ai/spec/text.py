@@ -71,6 +71,8 @@ def _strip_format_chars(text: str) -> str:
     identically to a human but evades a raw substring test; removing format
     characters before matching closes that evasion.
     """
+    if text.isascii():  # no ASCII character is Cf
+        return text
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
