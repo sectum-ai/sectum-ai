@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepts (`HF_HUB_DISABLE_TELEMETRY`, `DISABLE_TELEMETRY`, `DO_NOT_TRACK`, or the
   Hub offline) turns that off too, so what local mode refuses is unchanged, and
   its message and the docs now name that telemetry.
+- **A scan uses less CPU.** Window similarity and canary-text normalisation, its
+  two hottest loops, now iterate in C, with scores and matches unchanged. A full
+  offline scan went from 5.1s of CPU to 3.2s, and from 27.5s to 5.7s under branch
+  coverage, which had pushed CI's test step to between 33 and 69 minutes.
 
 ## [0.13.1] - 2026-12-24
 

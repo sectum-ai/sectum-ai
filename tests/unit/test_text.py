@@ -5,7 +5,10 @@ via ``chr()`` rather than pasted in as literals: a literal would be unreadable h
 indistinguishable from a plain space to anyone reviewing this file.
 """
 
+import unicodedata
+
 from sectum_ai.spec import untrusted
+from sectum_ai.spec.text import normalize_for_match
 
 
 def test_untrusted_escapes_every_non_printable_not_just_the_c0_controls() -> None:
@@ -61,3 +64,10 @@ def test_the_escaping_is_injective_for_astral_codepoints() -> None:
     # is exactly the property this module's docstring argues for.
     assert untrusted("\U000e0001") != untrusted("\ue000" + "1")
     assert untrusted("\U000e0001") == "\\U000e0001"
+
+
+def test_normalize_for_match_strips_every_format_char_and_only_skips_ascii() -> None:
+    # The ASCII shortcut is sound only while no ASCII character is category Cf.
+    assert not [c for c in range(128) if unicodedata.category(chr(c)) == "Cf"]
+    for codepoint in (0x00AD, 0x200B, 0x200D, 0x2060, 0xFEFF, 0xE0001):
+        assert normalize_for_match(f"SEC{chr(codepoint)}tum") == "sectum"
