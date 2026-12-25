@@ -65,6 +65,8 @@ adapters:
   #   fetch: { path: "/api/documents/{id}" }
   #   delete: { path: "/api/documents/{id}" }
   #   search: { path: "/api/search?q={query}" }   # optional; Classes 2, 3 and 10
+  #   # If the URLs name a workspace, write {workspace} there and list one id per token:
+  #   # workspaces: [acme, globex, initech, hooli]
 
   vector_store:
     # kind: fake               # in-memory, deterministic (the default)

@@ -28,6 +28,7 @@ from sectum_ai.spec import (
 
 _A, _B = UUID(int=0xA), UUID(int=0xB)
 _TOKENS = ["tok-1", "tok-2", "tok-3", "tok-4"]
+_WORKSPACES = {"ws-1": "tok-1", "ws-2": "tok-2", "ws-3": "tok-3", "ws-4": "tok-4"}
 _CANARY = "SECTUM-CANARY-UURK6HUSUBK7RGQ42MLR2ZMN5U"
 
 
@@ -50,6 +51,10 @@ class _App(ThreadingHTTPServer):
         self.search_finds_nothing = False
         self.substring_search = False
         self.create_refusal: Any = None
+        self.skips_membership = False
+        self.unscoped_lookup = False
+        self.open_search = False
+        self.ids_per_workspace = False
 
     @property
     def url(self) -> str:
@@ -79,6 +84,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(302)
         if token not in _TOKENS:
             return self._reply(401, {"error": "bad token"})
+        if url.path.startswith("/w/"):
+            return self._workspace(token, url.path.split("/")[2:], url.query, body)
         if self.command == "POST":
             if app.create_refusal is not None:
                 return self._reply(400, app.create_refusal)
@@ -115,6 +122,32 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(*app.refusal)
         return self._reply(200, {"title": doc.get("title", ""), "content": doc["content"]})
 
+    def _workspace(self, token: str, parts: list[str], query: str, body: dict[str, Any]) -> None:
+        app = self.server
+        workspace, *rest = parts
+        searching = app.open_search and rest == ["search"]
+        if _WORKSPACES[workspace] != token and not (app.skips_membership or searching):
+            return self._reply(403)
+        mine = {key: doc for key, doc in app.docs.items() if doc.get("ws") == workspace}
+        if self.command == "POST":
+            with app.lock:
+                app.next_id += 1
+                new_id = str(len(mine) + 1 if app.ids_per_workspace else app.next_id)
+            key = f"{workspace}/{new_id}" if app.ids_per_workspace else new_id
+            app.docs[key] = {"owner": token, "ws": workspace, **body}
+            return self._reply(201, {"data": {"id": new_id}})
+        if rest == ["search"]:
+            text = parse_qs(query)["q"][0].lower()
+            return self._reply(200, [d for d in mine.values() if text in d["content"].lower()])
+        key = f"{workspace}/{rest[1]}" if app.ids_per_workspace else rest[1]
+        doc = (app.docs if app.unscoped_lookup else mine).get(key)
+        if doc is None:
+            return self._reply(404)
+        if self.command == "DELETE":
+            del app.docs[key]
+            return self._reply(204)
+        return self._reply(200, doc)
+
     do_GET = do_POST = do_DELETE = _handle
 
     def log_message(self, format: str, *args: object) -> None:
@@ -141,6 +174,19 @@ def _calls(*, search: bool = False) -> dict[str, Any]:
     if search:
         calls["search"] = {"path": "/search?q={query}&limit={k}"}
     return calls
+
+
+def _workspace_calls() -> dict[str, Any]:
+    return {
+        "create": {
+            "path": "/w/{workspace}/documents",
+            "id_field": "data.id",
+            "body": {"content": "{content}", "space": "{workspace}"},
+        },
+        "fetch": {"path": "/w/{workspace}/documents/{id}"},
+        "delete": {"path": "/w/{workspace}/documents/{id}"},
+        "search": {"path": "/w/{workspace}/search?q={query}"},
+    }
 
 
 def _adapter(server: _App, tokens: list[str] | None = None, *, search: bool = False) -> HttpAppApi:
@@ -295,6 +341,93 @@ def test_a_refused_create_says_why_without_the_credentials(server: _App) -> None
     assert len(message) < 400
 
 
+def _in_workspaces(server: _App) -> HttpAppApi:
+    adapter = HttpAppApi(
+        server.url,
+        AppEndpoints.model_validate(_workspace_calls()),
+        _TOKENS[:2],
+        workspaces=["ws-1", "ws-2"],
+    )
+    adapter.assign_tenants([_A, _B])
+    adapter.upsert(_A, [_doc(_A, "a", f"ref {_CANARY}")])
+    adapter.upsert(_B, [_doc(_B, "b")])
+    return adapter
+
+
+@pytest.mark.parametrize("ids_per_workspace", [False, True])
+def test_each_tenant_works_in_its_own_workspace(server: _App, ids_per_workspace: bool) -> None:
+    server.ids_per_workspace = ids_per_workspace
+    adapter = _in_workspaces(server)
+    created = [doc for doc in server.docs.values() if "ws" in doc]
+    assert [(doc["owner"], doc["ws"], doc["space"]) for doc in created] == [
+        ("tok-1", "ws-1", "ws-1"),
+        ("tok-2", "ws-2", "ws-2"),
+    ]
+    own = adapter.fetch(_A, "a")
+    assert own is not None and _CANARY in own.content
+    assert _CANARY in adapter.query(_A, _CANARY)[0].content
+    assert adapter.query(_B, _CANARY) == []
+    with pytest.raises(AccessDeniedError):
+        adapter.fetch(_B, "a")
+    adapter.delete(_A)
+    adapter.delete(_B)
+    assert set(server.docs) == {"7"}
+
+
+def test_a_foreign_read_tries_both_workspaces(server: _App) -> None:
+    adapter = _in_workspaces(server)
+    server.calls.clear()
+    with pytest.raises(AccessDeniedError):
+        adapter.fetch(_B, "a")
+    assert [path for _, path in server.calls[:2]] == [
+        "/w/ws-1/documents/101",
+        "/w/ws-2/documents/101",
+    ]
+
+
+@pytest.mark.parametrize("flaw", ["skips_membership", "unscoped_lookup"])
+def test_either_workspace_flaw_returns_the_foreign_record(server: _App, flaw: str) -> None:
+    adapter = _in_workspaces(server)
+    setattr(server, flaw, True)
+    hit = adapter.fetch(_B, "a")
+    assert hit is not None and _CANARY in hit.content
+
+
+def test_a_workspace_value_is_escaped_but_may_hold_a_slash(server: _App) -> None:
+    calls = _workspace_calls()
+    adapter = HttpAppApi(
+        server.url, AppEndpoints.model_validate(calls), ["tok-1"], workspaces=["org/a b?x"]
+    )
+    adapter.assign_tenants([_A])
+    assert adapter._path("/w/{workspace}/d", _A) == "/w/org/a%20b%3Fx/d"
+
+
+@pytest.mark.parametrize(
+    ("workspaces", "calls", "problem"),
+    [
+        (["ws-1"], _workspace_calls(), "1 workspace.* 2 token"),
+        (["ws-1", "ws-1"], _workspace_calls(), "two are the same"),
+        ([], _workspace_calls(), r"\{workspace\}.*'workspaces' is not set"),
+        (["ws-1", "ws-2"], _calls(), r"no endpoint uses \{workspace\}"),
+    ],
+)
+def test_a_workspace_setup_that_cannot_work_is_refused(
+    server: _App, workspaces: list[str], calls: dict[str, Any], problem: str
+) -> None:
+    with pytest.raises(AdapterError, match=problem):
+        HttpAppApi(
+            server.url, AppEndpoints.model_validate(calls), _TOKENS[:2], workspaces=workspaces
+        )
+
+
+@pytest.mark.parametrize("bad", ["ws-1", [True, 2], [""], [{"id": 1}]])
+def test_workspaces_must_be_a_list_of_ids(monkeypatch: pytest.MonkeyPatch, bad: Any) -> None:
+    monkeypatch.setenv("APP_T1", "tok-1")
+    block = {**_workspace_calls(), "base_url": "http://x", "tokens_env": ["APP_T1"]}
+    with pytest.raises(ConfigError, match="workspaces"):
+        build_app(AdapterConfig(kind="http", workspaces=bad, **block))
+
+
 def test_redirects_are_refused_so_the_token_stays_put(server: _App) -> None:
     server.redirect_to = f"{server.url}/login"
     with pytest.raises(AdapterError, match="redirected"):
@@ -361,13 +494,16 @@ def run(server: _App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     for name, token in zip(names, _TOKENS, strict=True):
         monkeypatch.setenv(name, token)
 
-    def _run(command: str, *args: str, search: bool = False) -> Result:
+    def _run(
+        command: str, *args: str, search: bool = False, app: dict[str, Any] | None = None
+    ) -> Result:
         config = tmp_path / "sectum-ai.yaml"
         block = {
             "kind": "http",
             "base_url": server.url,
             "tokens_env": names,
             **_calls(search=search),
+            **(app or {}),
         }
         config.write_text(
             yaml.safe_dump(
@@ -476,6 +612,39 @@ def test_probe_confirms_a_leaking_app(server: _App, run: Any, tmp_path: Path, se
     assert ("tenant-boundary-fetch", "api") in confirmed
     assert (("rag-entity-bleed", "api") in confirmed) is search
     assert set(server.docs) == {"7"}
+
+
+@pytest.mark.parametrize("flaw", ["", "skips_membership", "unscoped_lookup"])
+@pytest.mark.parametrize("ids_per_workspace", [False, True])
+def test_probe_drives_an_app_with_workspace_urls(
+    server: _App, run: Any, tmp_path: Path, flaw: str, ids_per_workspace: bool
+) -> None:
+    server.ids_per_workspace = ids_per_workspace
+    if flaw:
+        setattr(server, flaw, True)
+    # With an id per workspace, an unscoped lookup has no foreign id to reach.
+    leaks = flaw == "skips_membership" or (flaw == "unscoped_lookup" and not ids_per_workspace)
+    result = run("probe", app={"workspaces": list(_WORKSPACES), **_workspace_calls()})
+    assert result.exit_code == (2 if leaks else 0), result.output
+    statuses = {
+        finding["status"]
+        for finding in _record(tmp_path)["findings"]
+        if finding["probe_id"] == "tenant-boundary-fetch"
+    }
+    assert statuses == ({"confirmed"} if leaks else set())
+    assert set(server.docs) == {"7"}
+
+
+def test_a_search_open_to_other_workspaces_is_confirmed(
+    server: _App, run: Any, tmp_path: Path
+) -> None:
+    server.open_search = True
+    result = run("probe", app={"workspaces": list(_WORKSPACES), **_workspace_calls()})
+    assert result.exit_code == 2, result.output
+    confirmed = {f["probe_id"] for f in _record(tmp_path)["findings"] if f["status"] == "confirmed"}
+    assert {"rag-entity-bleed", "rag-poisoning", "ikea-extraction"} <= confirmed
+    assert "tenant-boundary-fetch" not in confirmed
+    assert not [path for _, path in server.calls if path.startswith("/search")]
 
 
 def test_a_failed_run_still_cleans_up(server: _App, run: Any) -> None:

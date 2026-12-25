@@ -947,6 +947,16 @@ _EMBED_DIM = 64
 """Dimension of the CLI's default hashing-trick embedder."""
 
 
+def _ids(extras: dict[str, Any], key: str) -> list[str]:
+    """An optional list of ids, which YAML may have read as numbers."""
+    ids = extras.get(key, [])
+    if not isinstance(ids, list) or not all(
+        isinstance(item, str | int) and not isinstance(item, bool) and item != "" for item in ids
+    ):
+        raise ConfigError(f"adapter field {key!r} must be a list of ids")
+    return [str(item) for item in ids]
+
+
 def _env_values(extras: dict[str, Any], key: str) -> list[str]:
     """The values of the environment variables a list field names."""
     names = extras.get(key)
@@ -1035,6 +1045,7 @@ def build_app(config: AdapterConfig) -> VectorStoreAdapter:
             _required_str(extras, "base_url"),
             endpoints,
             _env_values(extras, "tokens_env"),
+            workspaces=_ids(extras, "workspaces"),
             token_header=_str(extras, "token_header", "Authorization"),
             token_prefix=_str(extras, "token_prefix", "Bearer "),
             headers=_str_dict(extras, "headers"),

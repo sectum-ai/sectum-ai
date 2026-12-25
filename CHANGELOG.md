@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one included. Tenant boundary only; `erasure` refuses this kind for now. A `{unique}`
   placeholder fills fields that must be unique or URL-safe, a search that matches only
   the words typed is supported, and a refused create shows the app's own reason with
-  the credentials removed.
+  the credentials removed. For an app with a workspace id in its URLs, `workspaces` and
+  `{workspace}` ask for each foreign record both in its owner's workspace and in the
+  caller's own, and search every tenant's workspace.
 - **A refused cross-tenant read can now be recorded as a proven deny.** An adapter's
   `fetch` may raise the new `AccessDeniedError`, which the runner records as
   `AccessOutcome.DENIED` instead of the ambiguous empty read. The live `app` adapter
