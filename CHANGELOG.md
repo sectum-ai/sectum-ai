@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-24
+
 ### Changed
 
 - **`huggingface_hub` moves to 2.x.** The lock goes from 1.33.0 to 2.8.0 (with
