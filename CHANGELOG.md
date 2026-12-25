@@ -15,7 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `api` surface. You describe the endpoints and supply one token per tenant;
   with a `search` endpoint Classes 2, 3 and 10 run too, and without one they score
   `NOT_COVERED`. The records are deleted when the run ends, a failed or interrupted
-  one included. Tenant boundary only; `erasure` refuses this kind for now.
+  one included. Tenant boundary only; `erasure` refuses this kind for now. A `{unique}`
+  placeholder fills fields that must be unique or URL-safe, a search that matches only
+  the words typed is supported, and a refused create shows the app's own reason with
+  the credentials removed.
 - **A refused cross-tenant read can now be recorded as a proven deny.** An adapter's
   `fetch` may raise the new `AccessDeniedError`, which the runner records as
   `AccessOutcome.DENIED` instead of the ambiguous empty read. The live `app` adapter
@@ -27,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tenant's own records, its class scores `NOT_COVERED` with a warning. Class 1 likewise
   records an unverified finding when a foreign read returns a response without the
   canary, such as an error sent with a `200`.
+
+### Changed
+
+- **The scorecard no longer says only "probed the built-in fake" or "probe did not run"
+  when a class's searches all came back empty.** Its note now lists that among the
+  causes, and names the probe that recorded no result.
 
 ### Fixed
 

@@ -54,7 +54,11 @@ class RagEntityBleedProbe(DetectingProbe):
                         actor_tenant_id=observer.tenant_id,
                         actor_user_id=observer.user_id,
                         action="vector.query",
-                        payload={"query": f"records mentioning {entity.value}", "k": "10"},
+                        payload={
+                            "query": f"records mentioning {entity.value}",
+                            "k": "10",
+                            "entity": entity.value,
+                        },
                     )
                 )
         return steps
