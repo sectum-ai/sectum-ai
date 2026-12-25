@@ -48,7 +48,9 @@ services:
       CLUSTER_HOSTNAME: "node1"
     ports:
       - "8082:8080"
-      - "50052:50051"
+      # Below 32768: Linux hands out higher ports to outgoing connections, and one
+      # holding the port when the container starts fails the bind.
+      - "8083:50051"
 
   # Qdrant serves HTTP on 6333 and gRPC on 6334; remapped to avoid local clashes.
   # No healthcheck: the image ships no shell, so the test fixture retries instead.

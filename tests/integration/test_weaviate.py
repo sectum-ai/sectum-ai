@@ -21,7 +21,7 @@ pytestmark = pytest.mark.integration
 
 _HOST = os.environ.get("SECTUM_WEAVIATE_HOST", "localhost")
 _PORT = int(os.environ.get("SECTUM_WEAVIATE_PORT", "8082"))
-_GRPC_PORT = int(os.environ.get("SECTUM_WEAVIATE_GRPC_PORT", "50052"))
+_GRPC_PORT = int(os.environ.get("SECTUM_WEAVIATE_GRPC_PORT", "8083"))
 _DIM = 64
 _TENANT_A = UUID(int=0xA)
 _TENANT_B = UUID(int=0xB)
