@@ -98,13 +98,13 @@ adapters:
 |---|---|
 | `base_url` | The app's address. Redirects are not followed, so a token is sent nowhere else. |
 | `tokens_env` | The environment variables holding the tokens, one per synthetic tenant; the default scenario has four. |
-| `workspaces` | Only for an app whose endpoints name a workspace, organisation or project: one id per token, in the same order. See `{workspace}` below. |
+| `workspaces` | Only for an app whose calls name a workspace, organisation or project: one id per token, in the same order. See `{workspace}` below. |
 | `create` | `path`; `method` (`POST`, or `PUT`); `body`, a JSON template that must place `{content}` (default `{title: "{title}", content: "{content}"}`) and may use `{unique}`, below; `id_field`, the dotted path to the new record's id in the response (default `id`). |
 | `fetch` | `path`, containing `{id}`. Sent as `GET`. |
 | `delete` | `path`, containing `{id}`; `method` (`DELETE`, or `POST`). |
 | `search` | Optional. `path`, containing `{query}` and, if the API takes one, `{k}` for the number of results. Sent as `GET`. |
 | `token_header`, `token_prefix` | How the token is sent (default `Authorization` and `"Bearer "`). For an API key: `token_header: X-API-Key`, `token_prefix: ""`. |
-| `headers`, `timeout` | Extra headers on every call, and seconds per call (default 30). |
+| `headers`, `timeout` | Extra headers on every call, which may use `{workspace}`, and seconds per call (default 30). |
 
 - **Use a separate customer account for each token.** Two users of one customer can
   usually read each other's records, and every such read is reported as a
@@ -122,8 +122,8 @@ adapters:
 - **`{unique}` fills a field that must be unique or URL-safe.** It is 32 hex characters,
   new for every record; titles contain spaces and `#`. For a bookmark app:
   `body: {url: "https://example.invalid/{unique}", title: "{title}", description: "{content}"}`.
-- **`{workspace}` is for apps with a workspace id in the URL.** Use it in any path, or in
-  the create body (sent there as a string), and list the ids in `workspaces`:
+- **`{workspace}` is for apps that name a workspace in the URL, a header or the create
+  body.** Use it in any of those and list the ids in `workspaces`:
 
   ```yaml
   tokens_env: [APP_TOKEN_1, APP_TOKEN_2, APP_TOKEN_3, APP_TOKEN_4]
@@ -133,10 +133,14 @@ adapters:
   delete: { path: "/api/workspaces/{workspace}/documents/{id}" }
   ```
 
+  For an app that takes it in a header, leave the paths plain and set, for example,
+  `headers: { X-Workspace-Id: "{workspace}" }`. A body field that is exactly
+  `"{workspace}"` is sent as the type you list: `12` as a number, `"12"` as a string.
+
   Each foreign record is then asked for twice: in its owner's workspace, which finds a
   missing membership check, and in the caller's own, which finds a lookup that ignores
   the workspace. The second is skipped where ids repeat per workspace, since that id is
-  the caller's own record. If the `search` path names a workspace, every tenant's is
+  the caller's own record. If the search names a workspace, every tenant's is
   searched, since an app can check membership on reads and miss it on search.
 - **Run one probe at a time against an app.** Two runs with the same seed plant the
   same canaries, so where records are shared, one run reports the other's as leaks.
@@ -146,8 +150,8 @@ adapters:
   finds nothing they search for the name alone, so a search that only matches the words
   typed is covered too. If the app indexes in the background, a record may not be searchable
   yet when the probes run.
-- **Not covered yet:** cross-user checks (each token is a tenant), a workspace id sent in
-  a header, and `sectum-ai erasure`, which refuses this kind.
+- **Not covered yet:** cross-user checks (each token is a tenant), and
+  `sectum-ai erasure`, which refuses this kind.
 
 `kind: fake` is the built-in stand-in; `shared_index: true` models an API that does not
 filter by tenant.
