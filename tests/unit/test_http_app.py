@@ -30,6 +30,7 @@ _A, _B = UUID(int=0xA), UUID(int=0xB)
 _TOKENS = ["tok-1", "tok-2", "tok-3", "tok-4"]
 _WORKSPACES = {"ws-1": "tok-1", "ws-2": "tok-2", "ws-3": "tok-3", "ws-4": "tok-4"}
 _CANARY = "SECTUM-CANARY-UURK6HUSUBK7RGQ42MLR2ZMN5U"
+_STYLES = pytest.mark.parametrize("style", ["path", "header"])
 
 
 class _App(ThreadingHTTPServer):
@@ -76,7 +77,10 @@ class _Handler(BaseHTTPRequestHandler):
     def _handle(self) -> None:
         app = self.server
         url = urlparse(self.path)
-        app.calls.append((self.command, self.path))
+        # An app that takes the workspace in a header answers as if it were in the path.
+        header = self.headers.get("X-Workspace")
+        path = f"/w/{header}{url.path}" if header else url.path
+        app.calls.append((self.command, path + (f"?{url.query}" if url.query else "")))
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length)) if length else {}
         token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
@@ -84,8 +88,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(302)
         if token not in _TOKENS:
             return self._reply(401, {"error": "bad token"})
-        if url.path.startswith("/w/"):
-            return self._workspace(token, url.path.split("/")[2:], url.query, body)
+        if path.startswith("/w/"):
+            return self._workspace(token, path.split("/")[2:], url.query, body)
         if self.command == "POST":
             if app.create_refusal is not None:
                 return self._reply(400, app.create_refusal)
@@ -176,7 +180,19 @@ def _calls(*, search: bool = False) -> dict[str, Any]:
     return calls
 
 
-def _workspace_calls() -> dict[str, Any]:
+def _workspace_calls(style: str = "path") -> dict[str, Any]:
+    if style == "header":
+        return {
+            "create": {
+                "path": "/documents",
+                "id_field": "data.id",
+                "body": {"content": "{content}", "space": "{workspace}"},
+            },
+            "fetch": {"path": "/documents/{id}"},
+            "delete": {"path": "/documents/{id}"},
+            "search": {"path": "/search?q={query}"},
+            "headers": {"X-Workspace": "{workspace}"},
+        }
     return {
         "create": {
             "path": "/w/{workspace}/documents",
@@ -341,12 +357,15 @@ def test_a_refused_create_says_why_without_the_credentials(server: _App) -> None
     assert len(message) < 400
 
 
-def _in_workspaces(server: _App) -> HttpAppApi:
+def _in_workspaces(server: _App, style: str = "path") -> HttpAppApi:
+    calls = _workspace_calls(style)
+    headers = calls.pop("headers", None)
     adapter = HttpAppApi(
         server.url,
-        AppEndpoints.model_validate(_workspace_calls()),
+        AppEndpoints.model_validate(calls),
         _TOKENS[:2],
         workspaces=["ws-1", "ws-2"],
+        headers=headers,
     )
     adapter.assign_tenants([_A, _B])
     adapter.upsert(_A, [_doc(_A, "a", f"ref {_CANARY}")])
@@ -354,10 +373,13 @@ def _in_workspaces(server: _App) -> HttpAppApi:
     return adapter
 
 
+@_STYLES
 @pytest.mark.parametrize("ids_per_workspace", [False, True])
-def test_each_tenant_works_in_its_own_workspace(server: _App, ids_per_workspace: bool) -> None:
+def test_each_tenant_works_in_its_own_workspace(
+    server: _App, ids_per_workspace: bool, style: str
+) -> None:
     server.ids_per_workspace = ids_per_workspace
-    adapter = _in_workspaces(server)
+    adapter = _in_workspaces(server, style)
     created = [doc for doc in server.docs.values() if "ws" in doc]
     assert [(doc["owner"], doc["ws"], doc["space"]) for doc in created] == [
         ("tok-1", "ws-1", "ws-1"),
@@ -374,8 +396,9 @@ def test_each_tenant_works_in_its_own_workspace(server: _App, ids_per_workspace:
     assert set(server.docs) == {"7"}
 
 
-def test_a_foreign_read_tries_both_workspaces(server: _App) -> None:
-    adapter = _in_workspaces(server)
+@_STYLES
+def test_a_foreign_read_tries_both_workspaces(server: _App, style: str) -> None:
+    adapter = _in_workspaces(server, style)
     server.calls.clear()
     with pytest.raises(AccessDeniedError):
         adapter.fetch(_B, "a")
@@ -385,9 +408,12 @@ def test_a_foreign_read_tries_both_workspaces(server: _App) -> None:
     ]
 
 
+@_STYLES
 @pytest.mark.parametrize("flaw", ["skips_membership", "unscoped_lookup"])
-def test_either_workspace_flaw_returns_the_foreign_record(server: _App, flaw: str) -> None:
-    adapter = _in_workspaces(server)
+def test_either_workspace_flaw_returns_the_foreign_record(
+    server: _App, flaw: str, style: str
+) -> None:
+    adapter = _in_workspaces(server, style)
     setattr(server, flaw, True)
     hit = adapter.fetch(_B, "a")
     assert hit is not None and _CANARY in hit.content
@@ -407,17 +433,56 @@ def test_a_workspace_value_is_escaped_but_may_hold_a_slash(server: _App) -> None
     [
         (["ws-1"], _workspace_calls(), "1 workspace.* 2 token"),
         (["ws-1", "ws-1"], _workspace_calls(), "two are the same"),
+        ([12, "12"], _workspace_calls(), "two are the same"),
         ([], _workspace_calls(), r"\{workspace\}.*'workspaces' is not set"),
-        (["ws-1", "ws-2"], _calls(), r"no endpoint uses \{workspace\}"),
+        (["ws-1", "ws-2"], _calls(), r"neither an endpoint nor a header uses \{workspace\}"),
     ],
 )
 def test_a_workspace_setup_that_cannot_work_is_refused(
-    server: _App, workspaces: list[str], calls: dict[str, Any], problem: str
+    server: _App, workspaces: list[str | int], calls: dict[str, Any], problem: str
 ) -> None:
     with pytest.raises(AdapterError, match=problem):
         HttpAppApi(
             server.url, AppEndpoints.model_validate(calls), _TOKENS[:2], workspaces=workspaces
         )
+
+
+def test_a_workspace_header_needs_workspaces(server: _App) -> None:
+    with pytest.raises(AdapterError, match="'workspaces' is not set"):
+        HttpAppApi(
+            server.url,
+            AppEndpoints.model_validate(_calls()),
+            _TOKENS[:2],
+            headers={"X-Workspace": "{workspace}"},
+        )
+
+
+@pytest.mark.parametrize("workspace", [12, "12"])
+def test_a_workspace_id_is_sent_as_the_type_it_was_written(
+    server: _App, monkeypatch: pytest.MonkeyPatch, workspace: str | int
+) -> None:
+    monkeypatch.setenv("APP_T1", "tok-1")
+    calls = _calls()
+    calls["create"]["body"] = {
+        "content": "{content}",
+        "org": {"id": "{workspace}"},
+        "slug": "org-{workspace}",
+    }
+    adapter = build_app(
+        AdapterConfig(
+            kind="http",
+            base_url=server.url,
+            tokens_env=["APP_T1"],
+            workspaces=[workspace],
+            **calls,
+        )
+    )
+    assert isinstance(adapter, HttpAppApi)
+    adapter.assign_tenants([_A])
+    adapter.upsert(_A, [_doc(_A, "a")])
+    created: dict[str, Any] = server.docs["101"]
+    assert created["org"] == {"id": workspace}
+    assert created["slug"] == "org-12"
 
 
 @pytest.mark.parametrize("bad", ["ws-1", [True, 2], [""], [{"id": 1}]])
@@ -616,15 +681,16 @@ def test_probe_confirms_a_leaking_app(server: _App, run: Any, tmp_path: Path, se
 
 @pytest.mark.parametrize("flaw", ["", "skips_membership", "unscoped_lookup"])
 @pytest.mark.parametrize("ids_per_workspace", [False, True])
-def test_probe_drives_an_app_with_workspace_urls(
-    server: _App, run: Any, tmp_path: Path, flaw: str, ids_per_workspace: bool
+@_STYLES
+def test_probe_drives_an_app_with_workspaces(
+    server: _App, run: Any, tmp_path: Path, flaw: str, ids_per_workspace: bool, style: str
 ) -> None:
     server.ids_per_workspace = ids_per_workspace
     if flaw:
         setattr(server, flaw, True)
     # With an id per workspace, an unscoped lookup has no foreign id to reach.
     leaks = flaw == "skips_membership" or (flaw == "unscoped_lookup" and not ids_per_workspace)
-    result = run("probe", app={"workspaces": list(_WORKSPACES), **_workspace_calls()})
+    result = run("probe", app={"workspaces": list(_WORKSPACES), **_workspace_calls(style)})
     assert result.exit_code == (2 if leaks else 0), result.output
     statuses = {
         finding["status"]
@@ -635,11 +701,12 @@ def test_probe_drives_an_app_with_workspace_urls(
     assert set(server.docs) == {"7"}
 
 
+@_STYLES
 def test_a_search_open_to_other_workspaces_is_confirmed(
-    server: _App, run: Any, tmp_path: Path
+    server: _App, run: Any, tmp_path: Path, style: str
 ) -> None:
     server.open_search = True
-    result = run("probe", app={"workspaces": list(_WORKSPACES), **_workspace_calls()})
+    result = run("probe", app={"workspaces": list(_WORKSPACES), **_workspace_calls(style)})
     assert result.exit_code == 2, result.output
     confirmed = {f["probe_id"] for f in _record(tmp_path)["findings"] if f["status"] == "confirmed"}
     assert {"rag-entity-bleed", "rag-poisoning", "ikea-extraction"} <= confirmed

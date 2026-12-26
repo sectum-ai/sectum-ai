@@ -106,7 +106,8 @@ class SearchEndpoint(_Endpoint):
 class AppEndpoints(BaseModel):
     """The four calls the adapter makes; ``search`` is optional.
 
-    ``{workspace}`` in any path, or in the create body, is a tenant's workspace id.
+    ``{workspace}`` in any path, in the create body, or in one of the adapter's
+    ``headers`` is a tenant's workspace id.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -148,7 +149,7 @@ class HttpAppApi(VectorStoreAdapter):
         endpoints: AppEndpoints,
         tokens: Sequence[str],
         *,
-        workspaces: Sequence[str] = (),
+        workspaces: Sequence[str | int] = (),
         name: str = "http-app",
         token_header: str = "Authorization",
         token_prefix: str = "Bearer ",
@@ -162,16 +163,23 @@ class HttpAppApi(VectorStoreAdapter):
         # One token for two tenants would confirm every record as a leak.
         if len(set(tokens)) != len(tokens):
             raise AdapterError("each app tenant needs its own token, but two are the same")
-        if endpoints.uses_workspace and not workspaces:
-            raise AdapterError("an app endpoint uses {workspace}, but 'workspaces' is not set")
-        if workspaces and not endpoints.uses_workspace:
-            raise AdapterError("app 'workspaces' is set, but no endpoint uses {workspace}")
+        self._headers = dict(headers) if headers else {}
+        self._workspace_header = any("{workspace}" in value for value in self._headers.values())
+        uses_workspace = endpoints.uses_workspace or self._workspace_header
+        if uses_workspace and not workspaces:
+            raise AdapterError(
+                "an app endpoint or header uses {workspace}, but 'workspaces' is not set"
+            )
+        if workspaces and not uses_workspace:
+            raise AdapterError(
+                "app 'workspaces' is set, but neither an endpoint nor a header uses {workspace}"
+            )
         if workspaces and len(workspaces) != len(tokens):
             raise AdapterError(
                 f"the app has {len(workspaces)} workspace(s) for {len(tokens)} token(s); "
                 "list one per token, in the same order"
             )
-        if len(set(workspaces)) != len(workspaces):
+        if len({str(workspace) for workspace in workspaces}) != len(workspaces):
             raise AdapterError("each app tenant needs its own workspace, but two are the same")
         super().__init__(name)
         self.carries_user = False
@@ -182,11 +190,10 @@ class HttpAppApi(VectorStoreAdapter):
         self._workspaces = tuple(workspaces)
         self._token_header = token_header
         self._token_prefix = token_prefix
-        self._headers = dict(headers) if headers else {}
         self._timeout = timeout
         self._opener = urllib.request.build_opener(_NoRedirect)
         self._token_of: dict[UUID, str] = {}
-        self._workspace_of: dict[UUID, str] = {}
+        self._workspace_of: dict[UUID, str | int] = {}
         self._records: dict[str, _Record] = {}
 
     def assign_tenants(self, tenants: Sequence[UUID]) -> None:
@@ -206,7 +213,7 @@ class HttpAppApi(VectorStoreAdapter):
             previous = self._records.get(document.doc_id)
             if previous is not None:
                 self._delete_record(document.doc_id, previous)
-            values = {
+            values: dict[str, str | int] = {
                 "{title}": document.title,
                 "{content}": document.content,
                 "{unique}": uuid4().hex,
@@ -233,7 +240,7 @@ class HttpAppApi(VectorStoreAdapter):
     def fetch(self, tenant: UUID, doc_id: str, *, user: UUID | None = None) -> VectorHit | None:
         """Read one record by id as ``tenant``.
 
-        Where the path names a workspace, another tenant's record is asked for in
+        Where a read names a workspace, another tenant's record is asked for in
         its owner's workspace and in ``tenant``'s own: the first finds a missing
         membership check, the second a lookup that ignores the workspace.
 
@@ -270,18 +277,19 @@ class HttpAppApi(VectorStoreAdapter):
     ) -> list[VectorHit]:
         """Search as ``tenant``. A whole response is one hit: its items have no fixed shape.
 
-        Where the path names a workspace, every tenant's is searched, not only the
+        Where a search names a workspace, every tenant's is searched, not only the
         caller's: an app can check membership on reads and miss it on search.
         """
         search = self._endpoints.search
         if search is None:
             raise AdapterError("the app has no search endpoint configured")
-        searched = list(self._workspace_of) if "{workspace}" in search.path else [tenant]
+        names_workspace = self._workspace_header or "{workspace}" in search.path
+        searched = list(self._workspace_of) if names_workspace else [tenant]
         hits = []
         for workspace in searched:
             path = self._path(search.path, workspace).replace("{k}", str(k))
             path = path.replace("{query}", quote(text, safe=""))
-            status, body = self._request("GET", path, tenant)
+            status, body = self._request("GET", path, tenant, workspace_of=workspace)
             if status in _REFUSED and workspace != tenant:
                 continue
             if not 200 <= status < 300:
@@ -325,7 +333,7 @@ class HttpAppApi(VectorStoreAdapter):
     @property
     def _ids_per_workspace(self) -> bool:
         """Whether two tenants' records may share an id, told apart by the workspace."""
-        return "{workspace}" in self._endpoints.fetch.path
+        return self._workspace_header or "{workspace}" in self._endpoints.fetch.path
 
     def _workspaces_to_try(self, tenant: UUID, record: _Record) -> list[UUID]:
         """Whose workspace to look for ``record`` in when ``tenant`` reads it."""
@@ -339,14 +347,14 @@ class HttpAppApi(VectorStoreAdapter):
         return [record.owner] if own_id else [record.owner, tenant]
 
     def _path(self, path: str, workspace_of: UUID, record: _Record | None = None) -> str:
-        workspace = quote(self._workspace_of.get(workspace_of, ""), safe="/%")
+        workspace = quote(str(self._workspace_of.get(workspace_of, "")), safe="/%")
         path = path.replace("{workspace}", workspace)
         return path if record is None else path.replace("{id}", quote(record.app_id, safe=""))
 
     def _read(self, tenant: UUID, record: _Record, workspace_of: UUID) -> str | None:
         """The record's text as ``tenant`` sees it, or ``None`` when the app refused."""
         path = self._path(self._endpoints.fetch.path, workspace_of, record)
-        status, body = self._request("GET", path, tenant)
+        status, body = self._request("GET", path, tenant, workspace_of=workspace_of)
         if status in _REFUSED:
             return None
         if not 200 <= status < 300:
@@ -381,14 +389,25 @@ class HttpAppApi(VectorStoreAdapter):
         return f": {text[:_REASON_CHARS]}{'...' if len(text) > _REASON_CHARS else ''}"
 
     def _request(
-        self, method: str, path: str, tenant: UUID, body: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        tenant: UUID,
+        body: dict[str, Any] | None = None,
+        *,
+        workspace_of: UUID | None = None,
     ) -> tuple[int, str]:
+        """Call the app as ``tenant``, in its own workspace unless told another's."""
         token = self._token_of.get(tenant)
         if token is None:
             raise AdapterError(f"no app token is assigned to tenant {tenant}")
+        workspace = str(self._workspace_of.get(workspace_of or tenant, ""))
         headers = {
             "Accept": "application/json",
-            **self._headers,
+            **{
+                name: value.replace("{workspace}", workspace)
+                for name, value in self._headers.items()
+            },
             self._token_header: f"{self._token_prefix}{token}",
         }
         data = None
@@ -428,12 +447,16 @@ def _error_body(error: urllib.error.HTTPError) -> bytes:
         return b""
 
 
-def _fill(template: Any, values: dict[str, str]) -> Any:
+def _fill(template: Any, values: dict[str, str | int]) -> Any:
     """``template`` with every placeholder in its strings replaced."""
     if isinstance(template, str):
+        if template in values:
+            return values[template]  # keeps a numeric workspace id a number
         # One pass, so a placeholder inside a document's own text is left alone.
         return re.sub(
-            r"\{(?:title|content|unique|workspace)\}", lambda match: values[match[0]], template
+            r"\{(?:title|content|unique|workspace)\}",
+            lambda match: str(values[match[0]]),
+            template,
         )
     if isinstance(template, dict):
         return {key: _fill(value, values) for key, value in template.items()}

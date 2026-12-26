@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The live `app` adapter can send the workspace id in a header.** Use `{workspace}`
+  in `headers`, such as `X-Workspace-Id: "{workspace}"`, for an app that picks the
+  workspace that way. Foreign records are asked for, and searches run, in the other
+  tenants' workspaces as well as the caller's own, as they are for workspace URLs.
+
+### Changed
+
+- **A numeric id in the `app` adapter's `workspaces` is sent as a number** when a create
+  body field is exactly `"{workspace}"`. It was sent as a string, which strict APIs
+  refuse. Quote the id (`"12"`) to keep sending a string.
+
 ## [0.14.0] - 2026-12-25
 
 ### Changed

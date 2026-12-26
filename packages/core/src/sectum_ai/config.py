@@ -947,14 +947,14 @@ _EMBED_DIM = 64
 """Dimension of the CLI's default hashing-trick embedder."""
 
 
-def _ids(extras: dict[str, Any], key: str) -> list[str]:
-    """An optional list of ids, which YAML may have read as numbers."""
+def _ids(extras: dict[str, Any], key: str) -> list[str | int]:
+    """An optional list of ids, each kept as the string or number it was written as."""
     ids = extras.get(key, [])
     if not isinstance(ids, list) or not all(
         isinstance(item, str | int) and not isinstance(item, bool) and item != "" for item in ids
     ):
         raise ConfigError(f"adapter field {key!r} must be a list of ids")
-    return [str(item) for item in ids]
+    return ids
 
 
 def _env_values(extras: dict[str, Any], key: str) -> list[str]:
