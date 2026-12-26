@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-25
+
+### Changed
+
+- **Probing a live vector store can now report less than a pass where it passed
+  before.** Two results that prove nothing no longer count as isolation:
+  - When every search a probe runs comes back empty, even for the searching tenant's
+    own records, its class scores `NOT_COVERED` with a warning, and the scorecard lists
+    empty searches among the causes. Check that the store is indexed and reachable.
+  - When a by-id read of another tenant's record returns something without the canary,
+    such as an error sent with a `200`, Class 1 records an unverified finding.
+
 ### Added
 
 - **A live adapter for your app's own REST API** (`app: {kind: http}`). `probe`
@@ -27,17 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raises it only after the owner has read the record and the refused tenant has read
   one of its own. `VectorStoreAdapter` also gained `searchable`; set it `False` on an
   adapter with no search and the classes that need one are skipped.
-- **A live search that never returns anything no longer passes.** When every search a
-  probe runs against a live store or app comes back empty, even for the searching
-  tenant's own records, its class scores `NOT_COVERED` with a warning. Class 1 likewise
-  records an unverified finding when a foreign read returns a response without the
-  canary, such as an error sent with a `200`.
-
-### Changed
-
-- **The scorecard no longer says only "probed the built-in fake" or "probe did not run"
-  when a class's searches all came back empty.** Its note now lists that among the
-  causes, and names the probe that recorded no result.
 
 ### Fixed
 
