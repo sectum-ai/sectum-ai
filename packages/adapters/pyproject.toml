@@ -64,7 +64,7 @@ rag-langchain = ["langchain-core>=1.7.3"]
 boto3 = ["boto3>=1.43.51"]
 # the GCS backup adapter is the Google-cloud parallel of the S3 one (fake-gcs-server
 # for local testing via STORAGE_EMULATOR_HOST).
-gcs = ["google-cloud-storage>=3.13.1"]
+gcs = ["google-cloud-storage>=3.18.2"]
 # helicone + datadog observability read over their REST APIs with the standard
 # library (no SDK), so they need no extras group; listed here for discoverability.
 
